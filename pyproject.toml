@@ -1,0 +1,39 @@
+[project]
+name = "bank-marketing-mlops"
+version = "0.1.0"
+description = "MLOps final project: term deposit subscription (UCI Bank Marketing)"
+requires-python = ">=3.13"
+dependencies = [
+    "numpy>=2.1",
+    "pandas>=2.2",
+    "pyarrow>=18",
+    "pydantic>=2.9",
+    "xgboost>=3.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28",
+    "pytest>=8.3",
+    "pytest-cov>=6.0",
+    "ruff>=0.8",
+]
+train = [
+    "matplotlib>=3.9",
+    "mlflow>=3.0",
+    "optuna>=4.1",
+    "scikit-learn>=1.6",
+    "shap>=0.46",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+addopts = "--cov=mylib --cov=training --cov-report=term-missing"
