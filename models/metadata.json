@@ -1,0 +1,36 @@
+{
+  "model_name": "bank-marketing-xgb",
+  "model_version": "baseline",
+  "run_id": null,
+  "git_sha": "959d52a17e17f781d858ab3faebf09722e2010ca",
+  "trained_at": "2026-12-30T11:47:43+00:00",
+  "threshold": 0.5,
+  "platt_a": 1.0,
+  "platt_b": 0.0,
+  "features": [
+    "age",
+    "job",
+    "marital",
+    "education",
+    "default",
+    "housing",
+    "loan",
+    "contact",
+    "campaign",
+    "pdays",
+    "previous",
+    "poutcome",
+    "emp_var_rate",
+    "cons_price_idx",
+    "cons_conf_idx",
+    "euribor3m",
+    "nr_employed"
+  ],
+  "test_metrics": {
+    "pr_auc": 0.18765281922885113,
+    "roc_auc": 0.6766701396928301,
+    "f1": 0.048672566371681415,
+    "positive_rate": 0.0637329286798179
+  },
+  "contract_version": "1.0"
+}
