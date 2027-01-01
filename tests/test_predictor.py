@@ -5,9 +5,8 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import xgboost as xgb
-
 import pytest
+import xgboost as xgb
 
 from mylib.predictor import Predictor, _sigmoid
 
