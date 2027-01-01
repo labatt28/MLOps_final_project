@@ -4,14 +4,21 @@ version = "0.1.0"
 description = "MLOps final project: term deposit subscription (UCI Bank Marketing)"
 requires-python = ">=3.13"
 dependencies = [
+    "fastapi>=0.115",
+    "httpx>=0.28",
     "numpy>=2.1",
     "pandas>=2.2",
+    "prometheus-client>=0.21",
     "pyarrow>=18",
     "pydantic>=2.9",
+    "uvicorn[standard]>=0.32",
     "xgboost>=3.0",
 ]
 
 [dependency-groups]
+gui = [
+    "gradio>=5.0",
+]
 dev = [
     "httpx>=0.28",
     "pytest>=8.3",
