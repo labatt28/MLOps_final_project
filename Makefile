@@ -18,3 +18,12 @@ run-gui:
 	uv run python -m gui.app
 
 all: install lint test
+
+docker-build:
+	docker build -t bank-marketing-api:local .
+
+docker-run:
+	docker run --rm -p 8000:8000 bank-marketing-api:local
+
+deploy:
+	uv run --no-project --with modal modal deploy modal_app.py
