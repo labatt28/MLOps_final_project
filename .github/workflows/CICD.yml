@@ -206,7 +206,6 @@ jobs:
       MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
       MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-      IMAGE_NAME: ${{ env.IMAGE_NAME }}
       IMAGE_TAG: ${{ github.sha }}
     steps:
       - name: Checkout repository
