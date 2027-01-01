@@ -5,6 +5,16 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      n_trials:
+        description: "Number of Optuna trials for manual training run"
+        required: false
+        default: "20"
+        type: string
+
+env:
+  IMAGE_NAME: bank-marketing-api
 
 jobs:
   test:
@@ -31,3 +41,184 @@ jobs:
 
       - name: Run tests with coverage
         run: uv run pytest
+
+  train:
+    needs: test
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    env:
+      N_TRIALS: ${{ inputs.n_trials || '20' }}
+      MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+      MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
+      MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Check whether training should run
+        id: gate
+        run: |
+          if [ ! -f training/train.py ]; then
+            echo "training/train.py not added yet; skipping training."
+            echo "run_train=false" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "run_train=true" >> "$GITHUB_OUTPUT"
+          elif git rev-parse --verify HEAD~1 >/dev/null 2>&1 && \
+               git diff --name-only HEAD~1 HEAD | grep -qE '^(training/|params\.yaml$)'; then
+            echo "run_train=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No changes in training/ or params.yaml; skipping training."
+            echo "run_train=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install uv
+        if: steps.gate.outputs.run_train == 'true'
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.13
+        if: steps.gate.outputs.run_train == 'true'
+        run: uv python install 3.13
+
+      - name: Install training dependencies
+        if: steps.gate.outputs.run_train == 'true'
+        run: uv sync --group train
+
+      - name: Run Optuna training and model registration
+        if: steps.gate.outputs.run_train == 'true'
+        run: uv run python -m training.train
+
+  serialize:
+    needs: train
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    env:
+      MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+      MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
+      MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+      DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check whether remote serialization should run
+        id: gate
+        run: |
+          if [ -f training/serialize.py ] && { [ -n "$MLFLOW_TRACKING_URI" ] || [ -n "$DATABRICKS_HOST" ]; }; then
+            echo "run_serialize=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "training/serialize.py or tracking secret unavailable; using committed models/ baseline."
+            echo "run_serialize=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install uv
+        if: steps.gate.outputs.run_serialize == 'true'
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.13
+        if: steps.gate.outputs.run_serialize == 'true'
+        run: uv python install 3.13
+
+      - name: Install training dependencies
+        if: steps.gate.outputs.run_serialize == 'true'
+        run: uv sync --group train
+
+      - name: Fetch @champion model artifacts
+        if: steps.gate.outputs.run_serialize == 'true'
+        run: uv run python -m training.serialize
+
+      - name: Upload model artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: model-artifacts
+          path: models/
+          if-no-files-found: error
+
+  docker:
+    needs: serialize
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download model artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: model-artifacts
+          path: models
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build Docker image
+        run: |
+          IMAGE_REPO="${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}"
+          docker build -t "$IMAGE_REPO:${{ github.sha }}" -t "$IMAGE_REPO:latest" .
+          docker image inspect "$IMAGE_REPO:${{ github.sha }}" --format='Image size: {{.Size}} bytes'
+
+      - name: Smoke test Docker container
+        run: |
+          IMAGE="${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:${{ github.sha }}"
+          docker run -d --name api-smoke -p 8000:8000 "$IMAGE"
+          for i in $(seq 1 15); do
+            if curl -fsS http://localhost:8000/health | grep -q '"status"[[:space:]]*:[[:space:]]*"ok"'; then
+              echo "Health check passed!"
+              docker stop api-smoke && docker rm api-smoke
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs api-smoke
+          docker stop api-smoke && docker rm api-smoke
+          exit 1
+
+      - name: Push Docker images to Docker Hub
+        run: |
+          IMAGE_REPO="${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}"
+          docker push "$IMAGE_REPO:${{ github.sha }}"
+          docker push "$IMAGE_REPO:latest"
+
+  deploy:
+    needs: docker
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    env:
+      MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+      MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+      IMAGE_NAME: ${{ env.IMAGE_NAME }}
+      IMAGE_TAG: ${{ github.sha }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.13
+        run: uv python install 3.13
+
+      - name: Deploy API and GUI to Modal
+        run: uv run --no-project --with modal modal deploy modal_app.py
