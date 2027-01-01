@@ -88,3 +88,36 @@ class Predictor:
         raw_probs = self.booster.predict(dmatrix)
 
         return [self._predict_single_result(self._calibrate(float(p))) for p in raw_probs]
+
+    def explain(self, record: dict[str, Any], top_k: int = 8) -> dict[str, Any]:
+        """Compute top-k Tree SHAP contributions in log-odds via mylib.explain.
+
+        In dummy mode returns a zero-contribution stub. With a real model, delegates to
+        mylib.explain.contributions and aligns `probability` with Platt calibration.
+        """
+        if self.is_dummy or self.booster is None:
+            features = list(record.keys())[:top_k]
+            return {
+                "probability": 0.5,
+                "base_value": 0.0,
+                "contributions": [
+                    {"feature": feat, "value": record[feat], "shap": 0.0} for feat in features
+                ],
+            }
+
+        try:
+            from mylib.explain import contributions
+        except ModuleNotFoundError as exc:
+            if exc.name == "mylib.explain":
+                raise NotImplementedError(
+                    "mylib.explain.contributions is not available yet (pending Block 4)."
+                ) from exc
+            raise
+
+        from mylib.preprocessing import to_frame
+
+        df = to_frame([record])
+        explanation = contributions(self.booster, df, top_k=top_k)
+        raw_prob = float(self.booster.predict(xgb.DMatrix(df, enable_categorical=True))[0])
+        calibrated_prob = round(self._calibrate(raw_prob), 6)
+        return {**explanation, "probability": calibrated_prob}

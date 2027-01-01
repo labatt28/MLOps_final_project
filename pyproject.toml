@@ -43,4 +43,4 @@ line-length = 100
 select = ["E", "F", "I", "B", "UP"]
 
 [tool.pytest.ini_options]
-addopts = "--cov=mylib --cov=training --cov-report=term-missing"
+addopts = "--cov=mylib --cov=api --cov=gui --cov=training --cov-report=term-missing --cov-fail-under=90"
